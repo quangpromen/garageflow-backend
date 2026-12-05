@@ -52,7 +52,7 @@ public class CustomerTests
     {
         var customer = Customer.Create(
             "KH-004", CustomerType.Corporate, "Công ty ABC", "0243111222",
-            creditLimit: 15_000_000m, paymentTermDays: 30);
+            taxCode: "0101234567", creditLimit: 15_000_000m, paymentTermDays: 30);
         customer.AddReceivable(10_000_000m);
 
         Action act = () => customer.UpdateCreditPolicy(8_000_000m, 30);
@@ -66,11 +66,35 @@ public class CustomerTests
     {
         var customer = Customer.Create(
             "KH-005", CustomerType.Corporate, "Công ty XYZ", "0243555666",
-            creditLimit: 15_000_000m, paymentTermDays: 30);
+            taxCode: "0107654321", creditLimit: 15_000_000m, paymentTermDays: 30);
         customer.AddReceivable(10_000_000m);
 
         customer.ReduceReceivable(4_000_000m);
 
         customer.CurrentReceivableBalance.Should().Be(6_000_000m);
+    }
+
+    [Fact]
+    public void Create_CorporateWithoutTaxCode_ShouldThrowValidationError()
+    {
+        Action act = () => Customer.Create(
+            "KH-006", CustomerType.Corporate, "Công ty Thiếu MST", "0243000111",
+            taxCode: "   ");
+
+        act.Should().Throw<DomainException>()
+            .Where(ex => ex.ErrorCode == ErrorCodes.ValidationError && ex.StatusCode == 400);
+    }
+
+    [Fact]
+    public void UpdateDetails_CorporateWithoutTaxCode_ShouldThrowValidationError()
+    {
+        var customer = Customer.Create(
+            "KH-007", CustomerType.Individual, "Nguyễn Văn B", "0902223334");
+
+        Action act = () => customer.UpdateDetails(
+            CustomerType.Corporate, "Công ty Đổi Loại", "0902223334", null, null, null, null);
+
+        act.Should().Throw<DomainException>()
+            .Where(ex => ex.ErrorCode == ErrorCodes.ValidationError && ex.StatusCode == 400);
     }
 }

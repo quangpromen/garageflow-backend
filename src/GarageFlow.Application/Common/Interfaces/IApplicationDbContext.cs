@@ -1,10 +1,12 @@
 using GarageFlow.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace GarageFlow.Application.Common.Interfaces;
 
 public interface IApplicationDbContext
 {
+    DatabaseFacade Database { get; }
     DbSet<User> Users { get; }
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<Customer> Customers { get; }

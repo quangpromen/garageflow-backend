@@ -32,6 +32,10 @@ public sealed class CreateCustomerCommandValidator : AbstractValidator<CreateCus
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(120);
         RuleFor(x => x.Address).MaximumLength(300);
         RuleFor(x => x.TaxCode).MaximumLength(30);
+        RuleFor(x => x.TaxCode)
+            .NotEmpty()
+            .When(x => x.CustomerType == CustomerType.Corporate)
+            .WithMessage("Khách hàng doanh nghiệp bắt buộc phải nhập mã số thuế.");
         RuleFor(x => x.CreditLimit).GreaterThanOrEqualTo(0m);
         RuleFor(x => x.PaymentTermDays).GreaterThanOrEqualTo(0);
         RuleFor(x => x.Notes).MaximumLength(500);
@@ -114,6 +118,10 @@ public sealed class UpdateCustomerCommandValidator : AbstractValidator<UpdateCus
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email)).MaximumLength(120);
         RuleFor(x => x.Address).MaximumLength(300);
         RuleFor(x => x.TaxCode).MaximumLength(30);
+        RuleFor(x => x.TaxCode)
+            .NotEmpty()
+            .When(x => x.CustomerType == CustomerType.Corporate)
+            .WithMessage("Khách hàng doanh nghiệp bắt buộc phải nhập mã số thuế.");
         RuleFor(x => x.CreditLimit).GreaterThanOrEqualTo(0m);
         RuleFor(x => x.PaymentTermDays).GreaterThanOrEqualTo(0);
         RuleFor(x => x.Notes).MaximumLength(500);

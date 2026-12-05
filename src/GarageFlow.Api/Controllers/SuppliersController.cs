@@ -11,7 +11,7 @@ namespace GarageFlow.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/suppliers")]
-[Authorize(Policy = Policies.WorkshopStaff)]
+[Authorize(Policy = Policies.OperationsStaff)]
 public sealed class SuppliersController(ISender sender) : ControllerBase
 {
     [HttpGet]

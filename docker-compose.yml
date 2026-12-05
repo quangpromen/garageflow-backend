@@ -20,7 +20,7 @@ services:
       - garageflow-network
 
   minio:
-    image: minio/minio:latest
+    image: quay.io/minio/minio:latest
     container_name: garageflow-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -41,7 +41,7 @@ services:
       - garageflow-network
 
   minio-init:
-    image: minio/mc:latest
+    image: quay.io/minio/mc:latest
     container_name: garageflow-minio-init
     depends_on:
       minio:

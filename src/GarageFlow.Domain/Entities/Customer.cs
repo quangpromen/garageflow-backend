@@ -76,6 +76,8 @@ public sealed class Customer : AggregateRoot
             throw new DomainException(ErrorCodes.ValidationError, "Hạn mức công nợ không được âm.", 400);
         if (paymentTermDays < 0)
             throw new DomainException(ErrorCodes.ValidationError, "Số ngày thanh toán không được âm.", 400);
+        if (customerType == CustomerType.Corporate && string.IsNullOrWhiteSpace(taxCode))
+            throw new DomainException(ErrorCodes.ValidationError, "Khách hàng doanh nghiệp bắt buộc phải nhập mã số thuế (TaxCode).", 400);
         if (customerType == CustomerType.Individual && (creditLimit > 0m || paymentTermDays > 0))
             throw new DomainException(ErrorCodes.InvalidDomainOperation, "Khách hàng cá nhân mặc định không được cấp hạn mức công nợ.");
 
@@ -107,6 +109,8 @@ public sealed class Customer : AggregateRoot
             throw new DomainException(ErrorCodes.ValidationError, "Tên khách hàng không được để trống.", 400);
         if (string.IsNullOrWhiteSpace(phone))
             throw new DomainException(ErrorCodes.ValidationError, "Số điện thoại không được để trống.", 400);
+        if (customerType == CustomerType.Corporate && string.IsNullOrWhiteSpace(taxCode))
+            throw new DomainException(ErrorCodes.ValidationError, "Khách hàng doanh nghiệp bắt buộc phải nhập mã số thuế (TaxCode).", 400);
         if (customerType == CustomerType.Individual && (CreditLimit > 0m || CurrentReceivableBalance > 0m))
             throw new DomainException(ErrorCodes.InvalidDomainOperation, "Không thể chuyển sang khách hàng cá nhân khi còn hạn mức hoặc dư nợ.");
 

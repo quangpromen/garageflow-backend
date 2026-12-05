@@ -127,6 +127,10 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.AdminOnly, policy => policy.RequireRole(nameof(UserRole.Admin)))
     .AddPolicy(Policies.FrontDesk, policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.ServiceAdvisor)))
     .AddPolicy(Policies.WarehouseOps, policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.WarehouseKeeper)))
+    .AddPolicy(Policies.OperationsStaff, policy => policy.RequireRole(
+        nameof(UserRole.Admin),
+        nameof(UserRole.ServiceAdvisor),
+        nameof(UserRole.WarehouseKeeper)))
     .AddPolicy(Policies.WorkshopStaff, policy => policy.RequireRole(
         nameof(UserRole.Admin),
         nameof(UserRole.ServiceAdvisor),

@@ -76,4 +76,34 @@ public class PartTests
         act.Should().Throw<DomainException>()
             .Where(ex => ex.ErrorCode == ErrorCodes.InvalidDomainOperation);
     }
+
+    [Fact]
+    public void WacFullSequence_Batch1_Batch2_Issue_PartialReturn_ShouldComputeExact4Decimals()
+    {
+        var part = Part.Create("PT-WAC-01", "Lọc gió", "Lọc", "Cái", 450_000m, 8m, 2m);
+
+        // Batch 1: 4 @ 100,000 => OnHand=4, WAC=100,000
+        part.ReceivePurchase(4m, 100_000m);
+        part.WeightedAvgCost.Should().Be(100_000m);
+
+        // Batch 2: 6 @ 150,000 => (400,000 + 900,000) / 10 = 130,000
+        part.ReceivePurchase(6m, 150_000m);
+        part.OnHandQty.Should().Be(10m);
+        part.WeightedAvgCost.Should().Be(130_000m);
+
+        // Reserve 5, issue 5 => UnitCostSnapshot = 130,000, OnHand = 5
+        part.Reserve(5m);
+        decimal issuedCost = part.Issue(5m, 5m);
+        issuedCost.Should().Be(130_000m);
+        part.OnHandQty.Should().Be(5m);
+
+        // Batch 3: 3 @ 170,000 => (5*130,000 + 3*170,000) / 8 = 1,160,000 / 8 = 145,000
+        part.ReceivePurchase(3m, 170_000m);
+        part.WeightedAvgCost.Should().Be(145_000m);
+
+        // Return 2 at original issuedCost (130,000) => (8*145,000 + 2*130,000) / 10 = 1,420,000 / 10 = 142,000
+        part.ReturnFromRo(2m, issuedCost);
+        part.OnHandQty.Should().Be(10m);
+        part.WeightedAvgCost.Should().Be(142_000m);
+    }
 }

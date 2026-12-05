@@ -1,7 +1,9 @@
 using GarageFlow.Application.Common.Models;
 using GarageFlow.Application.Common.Security;
 using GarageFlow.Application.Features.Inventory.Commands;
+using GarageFlow.Application.Features.Inventory.Dtos;
 using GarageFlow.Application.Features.Inventory.Queries;
+using GarageFlow.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -66,7 +68,39 @@ public sealed class InventoryPartsController(ISender sender) : ControllerBase
 
         return Ok(result);
     }
+
+    [HttpGet("{id:guid}/ledger")]
+    [Authorize(Policy = Policies.WarehouseOps)]
+    [ProducesResponseType(typeof(PagedResult<StockLedgerDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PagedResult<StockLedgerDto>>> GetLedger(
+        Guid id,
+        [FromQuery] StockMovementType? movementType,
+        [FromQuery] DateTimeOffset? fromDate,
+        [FromQuery] DateTimeOffset? toDate,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await sender.Send(
+            new GetPartStockLedgerQuery(id, movementType, fromDate, toDate, page, pageSize),
+            cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpPost("{id:guid}/adjust")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    [ProducesResponseType(typeof(AdminPartDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<AdminPartDto>> AdjustStock(
+        Guid id,
+        [FromBody] AdjustPartStockRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new AdjustPartStockCommand(id, request.Delta, request.Reason), cancellationToken);
+        return Ok(result);
+    }
 }
+
+public sealed record AdjustPartStockRequest(decimal Delta, string Reason);
 
 public sealed record UpdatePartRequest(
     string? OemCode,

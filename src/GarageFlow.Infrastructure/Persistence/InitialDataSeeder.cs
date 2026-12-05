@@ -12,6 +12,8 @@ public sealed class InitialDataSeeder(
 {
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
+        await db.Database.MigrateAsync(cancellationToken);
+
         if (await db.Users.AnyAsync(cancellationToken))
         {
             return;

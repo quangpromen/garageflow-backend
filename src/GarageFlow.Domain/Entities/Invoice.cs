@@ -74,6 +74,22 @@ public sealed class Invoice : AggregateRoot
     }
 
     public void AddAllocation(PaymentAllocation allocation) => _paymentAllocations.Add(allocation);
+
+    public void ApplyClaimWriteOff(decimal writeOffAmount)
+    {
+        if (Status != InvoiceStatus.Issued)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Chỉ có thể ghi giảm trừ chế tài cho hóa đơn đang phát hành.");
+        if (writeOffAmount <= 0m)
+            throw new DomainException(ErrorCodes.ValidationError, "Số tiền giảm trừ chế tài phải lớn hơn 0.", 400);
+
+        decimal roundedWriteOff = Math.Round(writeOffAmount, 2, MidpointRounding.AwayFromZero);
+        if (ClaimAdjustmentAmount + roundedWriteOff > NetRevenueExclVat)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Tổng số tiền giảm trừ chế tài vượt quá doanh thu thuần trước VAT.");
+
+        ClaimAdjustmentAmount = Math.Round(ClaimAdjustmentAmount + roundedWriteOff, 2, MidpointRounding.AwayFromZero);
+        decimal actualRevenue = NetRevenueExclVat - ClaimAdjustmentAmount;
+        NetProfitSnapshot = actualRevenue - (StockPartsCostTotal + BuyInPartsCostTotal) - TechnicianCommissionTotal;
+    }
 }
 
 public sealed class PaymentAllocation : Entity
