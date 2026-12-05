@@ -1,9 +1,15 @@
+using System.Collections.Concurrent;
 using GarageFlow.Application.Common.Interfaces;
 
 namespace GarageFlow.IntegrationTests.Infrastructure;
 
 public sealed class FakeObjectStorageService(TimeProvider timeProvider) : IObjectStorageService
 {
+    private readonly ConcurrentDictionary<string, (byte[] Content, string ContentType)> _uploadedObjects =
+        new(StringComparer.Ordinal);
+
+    public IReadOnlyDictionary<string, (byte[] Content, string ContentType)> UploadedObjects => _uploadedObjects;
+
     public PresignedUploadResult GeneratePresignedUploadUrl(
         string objectKey,
         string contentType,
@@ -20,5 +26,15 @@ public sealed class FakeObjectStorageService(TimeProvider timeProvider) : IObjec
     {
         var expiresAt = timeProvider.GetUtcNow().Add(expiry ?? TimeSpan.FromMinutes(60));
         return $"https://fake-minio.local/garageflow-media/{objectKey}?presigned=get&expires={expiresAt.ToUnixTimeSeconds()}";
+    }
+
+    public Task UploadObjectAsync(
+        string objectKey,
+        byte[] content,
+        string contentType,
+        CancellationToken cancellationToken = default)
+    {
+        _uploadedObjects[objectKey] = (content.ToArray(), contentType);
+        return Task.CompletedTask;
     }
 }

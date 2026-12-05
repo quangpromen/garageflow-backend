@@ -10,30 +10,42 @@ public sealed class MinioS3StorageService : IObjectStorageService, IDisposable
 {
     private readonly StorageOptions _options;
     private readonly TimeProvider _timeProvider;
-    private readonly AmazonS3Client _s3Client;
-    private readonly bool _useHttp;
+    private readonly AmazonS3Client _internalClient;
+    private readonly AmazonS3Client _presignClient;
+    private readonly bool _presignUseHttp;
 
     public MinioS3StorageService(IOptions<StorageOptions> options, TimeProvider timeProvider)
     {
         _options = options.Value;
         _timeProvider = timeProvider;
 
-        string effectiveEndpoint = string.IsNullOrWhiteSpace(_options.PublicEndpoint)
+        var credentials = new BasicAWSCredentials(_options.AccessKey, _options.SecretKey);
+
+        bool internalUseHttp = _options.Endpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+        var internalConfig = new AmazonS3Config
+        {
+            ServiceURL = _options.Endpoint,
+            ForcePathStyle = _options.ForcePathStyle,
+            AuthenticationRegion = _options.Region,
+            UseHttp = internalUseHttp,
+            Timeout = TimeSpan.FromSeconds(5),
+            MaxErrorRetry = 1
+        };
+        _internalClient = new AmazonS3Client(credentials, internalConfig);
+
+        string effectivePublicEndpoint = string.IsNullOrWhiteSpace(_options.PublicEndpoint)
             ? _options.Endpoint
             : _options.PublicEndpoint;
 
-        _useHttp = effectiveEndpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
-
-        var config = new AmazonS3Config
+        _presignUseHttp = effectivePublicEndpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+        var presignConfig = new AmazonS3Config
         {
-            ServiceURL = effectiveEndpoint,
+            ServiceURL = effectivePublicEndpoint,
             ForcePathStyle = _options.ForcePathStyle,
             AuthenticationRegion = _options.Region,
-            UseHttp = _useHttp
+            UseHttp = _presignUseHttp
         };
-
-        var credentials = new BasicAWSCredentials(_options.AccessKey, _options.SecretKey);
-        _s3Client = new AmazonS3Client(credentials, config);
+        _presignClient = new AmazonS3Client(credentials, presignConfig);
     }
 
     public PresignedUploadResult GeneratePresignedUploadUrl(
@@ -52,10 +64,10 @@ public sealed class MinioS3StorageService : IObjectStorageService, IDisposable
             Verb = HttpVerb.PUT,
             ContentType = contentType,
             Expires = expiresAt.UtcDateTime,
-            Protocol = _useHttp ? Protocol.HTTP : Protocol.HTTPS
+            Protocol = _presignUseHttp ? Protocol.HTTP : Protocol.HTTPS
         };
 
-        string uploadUrl = _s3Client.GetPreSignedURL(request);
+        string uploadUrl = _presignClient.GetPreSignedURL(request);
         return new PresignedUploadResult(objectKey, uploadUrl, contentType, expiresAt);
     }
 
@@ -73,14 +85,34 @@ public sealed class MinioS3StorageService : IObjectStorageService, IDisposable
             Key = objectKey,
             Verb = HttpVerb.GET,
             Expires = expiresAt.UtcDateTime,
-            Protocol = _useHttp ? Protocol.HTTP : Protocol.HTTPS
+            Protocol = _presignUseHttp ? Protocol.HTTP : Protocol.HTTPS
         };
 
-        return _s3Client.GetPreSignedURL(request);
+        return _presignClient.GetPreSignedURL(request);
+    }
+
+    public async Task UploadObjectAsync(
+        string objectKey,
+        byte[] content,
+        string contentType,
+        CancellationToken cancellationToken = default)
+    {
+        using var stream = new MemoryStream(content, writable: false);
+        var request = new PutObjectRequest
+        {
+            BucketName = _options.BucketName,
+            Key = objectKey,
+            InputStream = stream,
+            ContentType = contentType,
+            AutoCloseStream = false
+        };
+
+        await _internalClient.PutObjectAsync(request, cancellationToken);
     }
 
     public void Dispose()
     {
-        _s3Client.Dispose();
+        _internalClient.Dispose();
+        _presignClient.Dispose();
     }
 }

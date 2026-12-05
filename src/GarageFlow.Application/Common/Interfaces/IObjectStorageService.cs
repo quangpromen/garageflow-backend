@@ -16,4 +16,10 @@ public interface IObjectStorageService
     string GeneratePresignedReadUrl(
         string objectKey,
         TimeSpan? expiry = null);
+
+    Task UploadObjectAsync(
+        string objectKey,
+        byte[] content,
+        string contentType,
+        CancellationToken cancellationToken = default);
 }

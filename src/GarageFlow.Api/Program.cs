@@ -230,7 +230,7 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Swagger:Enabled"))
 {
     app.UseSwagger();
     app.UseSwaggerUI();
@@ -251,15 +251,36 @@ bool allowAnonymousHangfireInDev = !bool.TryParse(builder.Configuration["Hangfir
 
 if (hangfireEnabled && hangfireDashboardEnabled)
 {
-    app.UseHangfireDashboard("/hangfire", new DashboardOptions
-    {
-        DashboardTitle = "GarageFlow ERP — Hangfire Background Jobs",
-        Authorization = [new HangfireDashboardAuthorizationFilter(allowAnonymousHangfireInDev && app.Environment.IsDevelopment())]
-    });
+    app.UseHangfireDashboard(
+        "/hangfire",
+        new DashboardOptions
+        {
+            DashboardTitle = "GarageFlow ERP — Hangfire Background Jobs",
+            Authorization = [new HangfireDashboardAuthorizationFilter(allowAnonymousHangfireInDev && app.Environment.IsDevelopment())]
+        },
+        app.Services.GetRequiredService<JobStorage>());
 }
 
 app.MapControllers();
 app.MapHub<WorkshopHub>("/hubs/workshop");
+
+app.MapGet("/health", async (GarageFlowDbContext db, TimeProvider timeProvider, CancellationToken ct) =>
+{
+    bool canConnect = await db.Database.CanConnectAsync(ct);
+    var payload = new
+    {
+        status = canConnect ? "Healthy" : "Unhealthy",
+        service = "garageflow-api",
+        database = canConnect ? "Connected" : "Disconnected",
+        timestampUtc = timeProvider.GetUtcNow()
+    };
+
+    return canConnect
+        ? Results.Ok(payload)
+        : Results.Json(payload, statusCode: StatusCodes.Status503ServiceUnavailable);
+})
+.AllowAnonymous()
+.WithTags("Health");
 
 if (!EF.IsDesignTime)
 {

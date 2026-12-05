@@ -34,7 +34,8 @@ public sealed record RoQuoteRevisionSummaryDto(
     DateTimeOffset? ExpiresAt,
     DateTimeOffset? RespondedAt,
     string? VerifiedPhoneLast4,
-    string? CustomerFeedback);
+    string? CustomerFeedback,
+    string? DemoMagicLinkPath = null);
 
 public sealed record SendQuoteResponseDto(
     Guid RepairOrderId,
@@ -434,6 +435,8 @@ public static class RepairOrderDtoMapper
                 m.UploadedAt))
             .ToList();
 
+        bool canSeeDemoMagicLink = role is UserRole.Admin or UserRole.ServiceAdvisor;
+
         var revisions = ro.QuoteRevisions
             .OrderBy(r => r.RevisionNumber)
             .Select(r => new RoQuoteRevisionSummaryDto(
@@ -445,7 +448,10 @@ public static class RepairOrderDtoMapper
                 r.ExpiresAt,
                 r.RespondedAt,
                 r.VerifiedPhoneLast4,
-                r.CustomerFeedback))
+                r.CustomerFeedback,
+                canSeeDemoMagicLink && !string.IsNullOrWhiteSpace(r.DemoRawToken)
+                    ? $"/quote/{r.DemoRawToken}"
+                    : null))
             .ToList();
 
         var orderedLines = ro.LineItems.OrderBy(li => li.Id).ToList();

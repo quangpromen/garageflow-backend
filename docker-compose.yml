@@ -20,7 +20,7 @@ services:
       - garageflow-network
 
   minio:
-    image: quay.io/minio/minio:latest
+    image: pgsty/minio:latest
     container_name: garageflow-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -33,7 +33,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -41,8 +41,9 @@ services:
       - garageflow-network
 
   minio-init:
-    image: quay.io/minio/mc:latest
+    image: pgsty/mc:latest
     container_name: garageflow-minio-init
+    restart: "no"
     depends_on:
       minio:
         condition: service_healthy
@@ -56,10 +57,51 @@ services:
     networks:
       - garageflow-network
 
+  garageflow-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: garageflow-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "5000:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=garageflow_db;Username=garageflow;Password=garageflow_dev_password
+      Storage__Endpoint: http://minio:9000
+      Storage__PublicEndpoint: http://localhost:9000
+      Storage__AccessKey: garageflow
+      Storage__SecretKey: garageflow_minio_password
+      Storage__BucketName: garageflow-media
+      Storage__ForcePathStyle: "true"
+      Cors__AllowedOrigins__0: http://localhost:5173
+      Cors__AllowedOrigins__1: http://localhost:3000
+      Frontend__BaseUrl: http://localhost:5173
+      Swagger__Enabled: "true"
+      Hangfire__Enabled: "true"
+      Hangfire__EnableServer: "true"
+      Hangfire__EnableDashboard: "true"
+      Hangfire__AllowAnonymousDashboardInDevelopment: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - garageflow-network
+
 volumes:
   postgres_data:
   minio_data:
 
 networks:
   garageflow-network:
+    name: garageflow-network
     driver: bridge

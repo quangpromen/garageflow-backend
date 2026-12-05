@@ -1,0 +1,14 @@
+**/bin
+**/obj
+.git
+.github
+.vs
+.vscode
+.idea
+tests
+TestResults
+*.md
+docker-compose*.yml
+global.json
+*.user
+*.log
