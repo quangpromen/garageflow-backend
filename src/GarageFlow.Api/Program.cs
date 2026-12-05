@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using GarageFlow.Api.Hubs;
 using GarageFlow.Api.Middleware;
 using GarageFlow.Api.Services;
 using GarageFlow.Application;
@@ -32,6 +34,51 @@ builder.Services.AddControllers()
 
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
+
+builder.Services.AddSignalR()
+    .AddJsonProtocol(options =>
+    {
+        options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    });
+builder.Services.AddSingleton<IWorkshopNotifier, SignalRWorkshopNotifier>();
+
+int dviPermitLimit = builder.Configuration.GetValue<int?>("RateLimiting:DviPortal:PermitLimit") ?? 30;
+int dviWindowMinutes = builder.Configuration.GetValue<int?>("RateLimiting:DviPortal:WindowMinutes") ?? 1;
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.HttpContext.Response.ContentType = "application/problem+json";
+
+        var problem = new ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = "Quá nhiều yêu cầu",
+            Detail = "Bạn đã gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau ít phút.",
+            Instance = context.HttpContext.Request.Path,
+            Type = "https://httpstatuses.io/429"
+        };
+        problem.Extensions["errorCode"] = ErrorCodes.RateLimitExceeded;
+        await context.HttpContext.Response.WriteAsJsonAsync(problem, cancellationToken);
+    };
+
+    options.AddPolicy("DviPortalPolicy", httpContext =>
+    {
+        string clientIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: clientIp,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, dviPermitLimit),
+                Window = TimeSpan.FromMinutes(Math.Max(1, dviWindowMinutes)),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+});
 
 // AI-RULE-13: Explicit CORS Policy for Polyrepo with AllowCredentials()
 string[] allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
@@ -135,6 +182,13 @@ builder.Services.AddAuthorizationBuilder()
         nameof(UserRole.Admin),
         nameof(UserRole.ServiceAdvisor),
         nameof(UserRole.WarehouseKeeper),
+        nameof(UserRole.Technician)))
+    .AddPolicy(Policies.TechnicianOrAdmin, policy => policy.RequireRole(
+        nameof(UserRole.Admin),
+        nameof(UserRole.Technician)))
+    .AddPolicy(Policies.InspectionStaff, policy => policy.RequireRole(
+        nameof(UserRole.Admin),
+        nameof(UserRole.ServiceAdvisor),
         nameof(UserRole.Technician)));
 
 builder.Services.AddEndpointsApiExplorer();
@@ -184,10 +238,12 @@ else
 }
 
 app.UseCors("GarageFlowCors");
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<WorkshopHub>("/hubs/workshop");
 
 if (!EF.IsDesignTime)
 {

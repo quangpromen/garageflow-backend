@@ -2,6 +2,7 @@ using GarageFlow.Application.Common.Interfaces;
 using GarageFlow.Infrastructure.Auth;
 using GarageFlow.Infrastructure.Persistence;
 using GarageFlow.Infrastructure.Persistence.Interceptors;
+using GarageFlow.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,7 @@ public static class DependencyInjection
             options.UseNpgsql(connectionString, npgsql =>
                 {
                     npgsql.MigrationsAssembly(typeof(GarageFlowDbContext).Assembly.FullName);
+                    npgsql.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
                 })
                 .UseSnakeCaseNamingConvention()
                 .AddInterceptors(interceptor);
@@ -43,6 +45,30 @@ public static class DependencyInjection
 
         services.AddSingleton<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
+
+        services.Configure<StorageOptions>(opts =>
+        {
+            opts.Endpoint = configuration["Storage:Endpoint"] ?? "http://localhost:9000";
+            opts.PublicEndpoint = configuration["Storage:PublicEndpoint"];
+            opts.AccessKey = configuration["Storage:AccessKey"] ?? "garageflow";
+            opts.SecretKey = configuration["Storage:SecretKey"] ?? "garageflow_minio_password";
+            opts.BucketName = configuration["Storage:BucketName"] ?? "garageflow-media";
+            if (bool.TryParse(configuration["Storage:ForcePathStyle"], out bool forcePathStyle))
+            {
+                opts.ForcePathStyle = forcePathStyle;
+            }
+            opts.Region = configuration["Storage:Region"] ?? "us-east-1";
+            if (int.TryParse(configuration["Storage:PresignedUploadExpiryMinutes"], out int uploadExpiry) && uploadExpiry > 0)
+            {
+                opts.PresignedUploadExpiryMinutes = uploadExpiry;
+            }
+            if (int.TryParse(configuration["Storage:PresignedReadExpiryMinutes"], out int readExpiry) && readExpiry > 0)
+            {
+                opts.PresignedReadExpiryMinutes = readExpiry;
+            }
+        });
+        services.AddSingleton<IObjectStorageService, MinioS3StorageService>();
+
         services.AddScoped<InitialDataSeeder>();
 
         return services;

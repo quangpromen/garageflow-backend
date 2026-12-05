@@ -190,6 +190,7 @@ public sealed class IssuePartsForRoCommandValidator : AbstractValidator<IssuePar
 public sealed class IssuePartsForRoCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<IssuePartsForRoCommand, IssuePartsResultDto>
 {
@@ -202,6 +203,8 @@ public sealed class IssuePartsForRoCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
+            .Include(r => r.ServiceBay)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -293,6 +296,23 @@ public sealed class IssuePartsForRoCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
+        string displayPlate = ro.Vehicle?.DisplayPlate ?? string.Empty;
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                displayPlate,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                "PARTS_ISSUED",
+                now),
+            cancellationToken);
+
+        await InventoryNotificationHelper.NotifyPartsReadyIfCompleteAsync(
+            notifier, ro, displayPlate, now, cancellationToken);
+
         return new IssuePartsResultDto(ro.Id, ro.RoNumber, ro.KanbanStage, issuedDtos);
     }
 }
@@ -315,6 +335,7 @@ public sealed class ReceiveBuyInPartCommandValidator : AbstractValidator<Receive
 
 public sealed class ReceiveBuyInPartCommandHandler(
     IApplicationDbContext db,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<ReceiveBuyInPartCommand, ReceiveBuyInResultDto>
 {
@@ -324,6 +345,8 @@ public sealed class ReceiveBuyInPartCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
+            .Include(r => r.ServiceBay)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -379,6 +402,23 @@ public sealed class ReceiveBuyInPartCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
+        string displayPlate = ro.Vehicle?.DisplayPlate ?? string.Empty;
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                displayPlate,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                "BUYIN_RECEIVED",
+                now),
+            cancellationToken);
+
+        await InventoryNotificationHelper.NotifyPartsReadyIfCompleteAsync(
+            notifier, ro, displayPlate, now, cancellationToken);
+
         return new ReceiveBuyInResultDto(
             ro.Id,
             ro.RoNumber,
@@ -413,6 +453,7 @@ public sealed class RequestPartReturnCommandValidator : AbstractValidator<Reques
 public sealed class RequestPartReturnCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<RequestPartReturnCommand, RequestPartReturnResultDto>
 {
@@ -425,6 +466,8 @@ public sealed class RequestPartReturnCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
+            .Include(r => r.ServiceBay)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -516,6 +559,19 @@ public sealed class RequestPartReturnCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                auditAction,
+                now),
+            cancellationToken);
+
         return new RequestPartReturnResultDto(
             ro.Id,
             ro.RoNumber,
@@ -547,6 +603,7 @@ public sealed class ConfirmPartReturnCommandValidator : AbstractValidator<Confir
 public sealed class ConfirmPartReturnCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<ConfirmPartReturnCommand, ConfirmPartReturnResultDto>
 {
@@ -559,6 +616,8 @@ public sealed class ConfirmPartReturnCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
+            .Include(r => r.ServiceBay)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -635,6 +694,19 @@ public sealed class ConfirmPartReturnCommandHandler(
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                "PART_RETURN_CONFIRMED",
+                now),
+            cancellationToken);
 
         return new ConfirmPartReturnResultDto(
             ro.Id,
@@ -736,5 +808,52 @@ public sealed class AdjustPartStockCommandHandler(
         await transaction.CommitAsync(cancellationToken);
 
         return (AdminPartDto)PartDtoMapper.MapForRole(part, UserRole.Admin);
+    }
+}
+
+internal static class InventoryNotificationHelper
+{
+    public static async Task NotifyPartsReadyIfCompleteAsync(
+        IWorkshopNotifier notifier,
+        RepairOrder ro,
+        string displayPlate,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        bool anyPartLines = ro.LineItems.Any(li =>
+            li.ApprovalStatus == ApprovalStatus.Approved &&
+            li.LineItemType is LineItemType.StockPart or LineItemType.BuyInPart);
+
+        if (!anyPartLines)
+            return;
+
+        bool anyPendingParts = ro.LineItems.Any(li =>
+            li.ApprovalStatus == ApprovalStatus.Approved &&
+            li.FulfillmentStatus is FulfillmentStatus.Reserved
+                or FulfillmentStatus.Shortage
+                or FulfillmentStatus.OrderedBuyIn
+                or FulfillmentStatus.ReturnPending);
+
+        if (anyPendingParts)
+            return;
+
+        var techIds = ro.LineItems
+            .Where(li => li.LineItemType == LineItemType.Labor &&
+                         li.ApprovalStatus == ApprovalStatus.Approved &&
+                         li.TechnicianId.HasValue)
+            .Select(li => li.TechnicianId!.Value)
+            .Distinct()
+            .ToList();
+
+        await notifier.NotifyPartsReadyForBayAsync(
+            new PartsReadyForBayEvent(
+                ro.Id,
+                ro.RoNumber,
+                displayPlate,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                now),
+            techIds,
+            cancellationToken);
     }
 }

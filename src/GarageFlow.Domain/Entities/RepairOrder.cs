@@ -489,15 +489,18 @@ public sealed class RepairOrder : AggregateRoot
 
     public void AssignBayAndStart(ServiceBay bay, DateTimeOffset startedAt)
     {
-        if (Status != RepairOrderStatus.Approved)
+        bool canStartFromApproved = Status == RepairOrderStatus.Approved;
+        bool canReassignDuringInProgress = Status == RepairOrderStatus.InProgress && !ServiceBayId.HasValue;
+
+        if (!canStartFromApproved && !canReassignDuringInProgress)
             throw DomainException.BusinessRule(
                 ErrorCodes.RoInvalidStateTransition,
-                $"Chỉ có thể gán cầu nâng và bắt đầu sửa chữa từ trạng thái Approved (hiện tại: {Status}).");
+                $"Chỉ có thể gán cầu nâng khi RO ở trạng thái Approved hoặc đang InProgress nhưng chưa có cầu nâng (hiện tại: {Status}, ServiceBayId: {ServiceBayId}).");
 
         bay.Occupy(Id);
         ServiceBayId = bay.Id;
         Status = RepairOrderStatus.InProgress;
-        InProgressAt = startedAt;
+        InProgressAt ??= startedAt;
         RefreshKanbanStage();
     }
 
@@ -599,7 +602,11 @@ public sealed class RepairOrder : AggregateRoot
         KanbanStage = KanbanStage.ReadyForPickup;
     }
 
-    public void FailQc(Guid qcInspectorId, string qcNote, IReadOnlyCollection<Guid>? reworkLaborLineItemIds = null)
+    public void FailQc(
+        Guid qcInspectorId,
+        string qcNote,
+        IReadOnlyCollection<Guid>? reworkLaborLineItemIds = null,
+        ServiceBay? reworkBay = null)
     {
         if (Status != RepairOrderStatus.QC)
             throw DomainException.BusinessRule(
@@ -636,10 +643,16 @@ public sealed class RepairOrder : AggregateRoot
             }
         }
 
+        if (reworkBay is not null)
+        {
+            reworkBay.Occupy(Id);
+            ServiceBayId = reworkBay.Id;
+        }
+
         QcInspectorId = qcInspectorId;
         QcNote = qcNote.Trim();
         Status = RepairOrderStatus.InProgress;
-        KanbanStage = KanbanStage.OnBay;
+        RefreshKanbanStage();
     }
 
     public void MarkPaid(DateTimeOffset paidAt)

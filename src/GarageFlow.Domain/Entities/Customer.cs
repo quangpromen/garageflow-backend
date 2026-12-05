@@ -168,4 +168,23 @@ public sealed class Customer : AggregateRoot
 
         CurrentReceivableBalance = Math.Round(CurrentReceivableBalance - amount, 2, MidpointRounding.AwayFromZero);
     }
+
+    public bool VerifyPhoneLast4(string? phoneLast4)
+    {
+        string customerDigits = new string(Phone.Where(char.IsDigit).ToArray());
+        string inputDigits = new string((phoneLast4 ?? string.Empty).Where(char.IsDigit).ToArray());
+
+        return customerDigits.Length >= 4 &&
+               inputDigits.Length == 4 &&
+               customerDigits.EndsWith(inputDigits, StringComparison.Ordinal);
+    }
+
+    public string GetMaskedPhone()
+    {
+        string digits = new string(Phone.Where(char.IsDigit).ToArray());
+        if (digits.Length <= 4)
+            return "****";
+
+        return digits[..^4] + "****";
+    }
 }

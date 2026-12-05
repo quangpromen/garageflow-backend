@@ -53,6 +53,51 @@ public sealed class RepairOrdersController(ISender sender) : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = result.Id }, (object)result);
     }
 
+    [HttpPost("{id:guid}/media/presign-upload")]
+    [Authorize(Policy = Policies.InspectionStaff)]
+    [ProducesResponseType(typeof(PresignRoMediaUploadResponseDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PresignRoMediaUploadResponseDto>> PresignMediaUpload(
+        Guid id,
+        [FromBody] PresignRoMediaUploadRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new PresignRoMediaUploadCommand(
+                id,
+                request.Category,
+                request.Slot,
+                request.RoLineItemId,
+                request.MediaType,
+                request.FileName,
+                request.ContentType,
+                request.FileSizeBytes),
+            cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpPost("{id:guid}/media/confirm")]
+    [Authorize(Policy = Policies.InspectionStaff)]
+    [ProducesResponseType(typeof(ConfirmedRoMediaDto), StatusCodes.Status201Created)]
+    public async Task<ActionResult<ConfirmedRoMediaDto>> ConfirmMediaUpload(
+        Guid id,
+        [FromBody] ConfirmRoMediaUploadRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new ConfirmRoMediaUploadCommand(
+                id,
+                request.Category,
+                request.Slot,
+                request.RoLineItemId,
+                request.MediaType,
+                request.ObjectKey,
+                request.ContentType,
+                request.FileSizeBytes,
+                request.Caption),
+            cancellationToken);
+        return StatusCode(StatusCodes.Status201Created, result);
+    }
+
     [HttpPut("{id:guid}/quote-draft")]
     [Authorize(Policy = Policies.FrontDesk)]
     [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
@@ -149,7 +194,7 @@ public sealed class RepairOrdersController(ISender sender) : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await sender.Send(
-            new QcReviewCommand(id, request.Passed, request.QcNote, request.ReworkLaborLineItemIds),
+            new QcReviewCommand(id, request.Passed, request.QcNote, request.ReworkLaborLineItemIds, request.ServiceBayId),
             cancellationToken);
         return Ok(result);
     }
@@ -187,6 +232,26 @@ public sealed record AssignBayAndStartRequest(Guid ServiceBayId);
 public sealed record QcReviewRequest(
     bool Passed,
     string? QcNote = null,
-    IReadOnlyList<Guid>? ReworkLaborLineItemIds = null);
+    IReadOnlyList<Guid>? ReworkLaborLineItemIds = null,
+    Guid? ServiceBayId = null);
 
 public sealed record CancelRepairOrderRequest(string CancelReason);
+
+public sealed record PresignRoMediaUploadRequest(
+    RoMediaTargetCategory Category,
+    IntakeMediaSlot? Slot,
+    Guid? RoLineItemId,
+    MediaType? MediaType,
+    string FileName,
+    string ContentType,
+    long FileSizeBytes);
+
+public sealed record ConfirmRoMediaUploadRequest(
+    RoMediaTargetCategory Category,
+    IntakeMediaSlot? Slot,
+    Guid? RoLineItemId,
+    MediaType? MediaType,
+    string ObjectKey,
+    string ContentType,
+    long FileSizeBytes,
+    string? Caption = null);

@@ -97,4 +97,23 @@ public class CustomerTests
         act.Should().Throw<DomainException>()
             .Where(ex => ex.ErrorCode == ErrorCodes.ValidationError && ex.StatusCode == 400);
     }
+
+    [Theory]
+    [InlineData("0912-345-678", "5678", true)]
+    [InlineData("0912 345 678", "56-78", true)]
+    [InlineData("0912345678", " 5678 ", true)]
+    [InlineData("0912345678", "9999", false)]
+    [InlineData("0912345678", "567", false)]
+    public void VerifyPhoneLast4_ShouldStripWhitespaceAndDashes(string customerPhone, string inputLast4, bool expected)
+    {
+        var customer = Customer.Create("KH-008", CustomerType.Individual, "Khách Test", customerPhone);
+        customer.VerifyPhoneLast4(inputLast4).Should().Be(expected);
+    }
+
+    [Fact]
+    public void GetMaskedPhone_ShouldHideLast4Digits()
+    {
+        var customer = Customer.Create("KH-009", CustomerType.Individual, "Khách Test 2", "0912-345-678");
+        customer.GetMaskedPhone().Should().Be("091234****");
+    }
 }

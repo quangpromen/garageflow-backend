@@ -6,6 +6,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GarageFlow.Application.Features.RepairOrders.Dtos;
 
+public sealed record RoIntakeMediaDto(
+    Guid Id,
+    IntakeMediaSlot Slot,
+    string ObjectKey,
+    string Url,
+    string ContentType,
+    long FileSizeBytes,
+    string? Caption,
+    DateTimeOffset UploadedAt);
+
+public sealed record RoLineItemMediaDto(
+    Guid Id,
+    MediaType MediaType,
+    string ObjectKey,
+    string Url,
+    string ContentType,
+    string? Caption,
+    DateTimeOffset UploadedAt);
+
 public sealed record RoQuoteRevisionSummaryDto(
     Guid Id,
     int RevisionNumber,
@@ -74,7 +93,8 @@ public sealed record AdminRoLineItemDto(
     DateTimeOffset? CompletedAt,
     int WarrantyMonths,
     int WarrantyKm,
-    DateOnly? WarrantyExpiresAt);
+    DateOnly? WarrantyExpiresAt,
+    IReadOnlyList<RoLineItemMediaDto> Media);
 
 public sealed record AdminRoDetailDto(
     Guid Id,
@@ -119,6 +139,7 @@ public sealed record AdminRoDetailDto(
     DateTimeOffset? CancelledAt,
     DateTimeOffset? ExpiredAt,
     string? CancelReason,
+    IReadOnlyList<RoIntakeMediaDto> IntakeMedia,
     IReadOnlyList<RoQuoteRevisionSummaryDto> QuoteRevisions,
     IReadOnlyList<AdminRoLineItemDto> LineItems);
 
@@ -170,7 +191,8 @@ public sealed record AdvisorRoLineItemDto(
     DateTimeOffset? CompletedAt,
     int WarrantyMonths,
     int WarrantyKm,
-    DateOnly? WarrantyExpiresAt);
+    DateOnly? WarrantyExpiresAt,
+    IReadOnlyList<RoLineItemMediaDto> Media);
 
 public sealed record AdvisorRoDetailDto(
     Guid Id,
@@ -214,6 +236,7 @@ public sealed record AdvisorRoDetailDto(
     DateTimeOffset? CancelledAt,
     DateTimeOffset? ExpiredAt,
     string? CancelReason,
+    IReadOnlyList<RoIntakeMediaDto> IntakeMedia,
     IReadOnlyList<RoQuoteRevisionSummaryDto> QuoteRevisions,
     IReadOnlyList<AdvisorRoLineItemDto> LineItems);
 
@@ -287,7 +310,8 @@ public sealed record TechnicianTaskDto(
     string? TechnicianName,
     LaborTaskStatus LaborTaskStatus,
     DateTimeOffset? StartedAt,
-    DateTimeOffset? CompletedAt);
+    DateTimeOffset? CompletedAt,
+    IReadOnlyList<RoLineItemMediaDto> Media);
 
 public sealed record TechnicianRoPartItemDto(
     Guid Id,
@@ -297,7 +321,8 @@ public sealed record TechnicianRoPartItemDto(
     string? ShelfLocation,
     string Unit,
     decimal Quantity,
-    FulfillmentStatus FulfillmentStatus);
+    FulfillmentStatus FulfillmentStatus,
+    IReadOnlyList<RoLineItemMediaDto> Media);
 
 public sealed record TechnicianRoDetailDto(
     Guid Id,
@@ -315,6 +340,7 @@ public sealed record TechnicianRoDetailDto(
     string? QcNote,
     DateTimeOffset ReceivedAt,
     DateTimeOffset? InProgressAt,
+    IReadOnlyList<RoIntakeMediaDto> IntakeMedia,
     IReadOnlyList<TechnicianTaskDto> LaborTasks,
     IReadOnlyList<TechnicianRoPartItemDto> PartsToInstall);
 
@@ -333,22 +359,33 @@ public static class RepairOrderDtoMapper
 {
     public static async Task<object> LoadDetailForRoleAsync(
         IApplicationDbContext db,
+        IObjectStorageService objectStorage,
         Guid repairOrderId,
         UserRole? role,
-        CancellationToken cancellationToken)
+        Guid? currentUserId = null,
+        CancellationToken cancellationToken = default)
     {
         var ro = await db.RepairOrders
             .AsNoTracking()
             .Include(r => r.Vehicle)
             .Include(r => r.Customer)
             .Include(r => r.ServiceBay)
+            .Include(r => r.IntakeMedia)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
                 .ThenInclude(li => li.Part)
             .Include(r => r.LineItems)
                 .ThenInclude(li => li.Supplier)
+            .Include(r => r.LineItems)
+                .ThenInclude(li => li.Media)
             .FirstOrDefaultAsync(r => r.Id == repairOrderId, cancellationToken)
             ?? throw DomainException.NotFound($"Không tìm thấy lệnh sửa chữa '{repairOrderId}'.");
+
+        if (role == UserRole.Technician &&
+            (!currentUserId.HasValue || !ro.LineItems.Any(li => li.TechnicianId == currentUserId.Value)))
+        {
+            throw DomainException.Forbidden("Kỹ thuật viên chỉ được xem các lệnh sửa chữa có phân công hạng mục cho mình.");
+        }
 
         var userIds = new HashSet<Guid> { ro.ServiceAdvisorId };
         foreach (var li in ro.LineItems)
@@ -364,13 +401,15 @@ public static class RepairOrderDtoMapper
             .Where(u => userIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
 
-        return MapDetailForRole(ro, role, userNames);
+        return MapDetailForRole(ro, role, userNames, objectStorage, currentUserId);
     }
 
     public static object MapDetailForRole(
         RepairOrder ro,
         UserRole? role,
-        IReadOnlyDictionary<Guid, string> userNames)
+        IReadOnlyDictionary<Guid, string> userNames,
+        IObjectStorageService objectStorage,
+        Guid? currentUserId = null)
     {
         string plate = ro.Vehicle?.DisplayPlate ?? string.Empty;
         string brand = ro.Vehicle?.Brand ?? string.Empty;
@@ -381,6 +420,19 @@ public static class RepairOrderDtoMapper
         CustomerType customerType = ro.Customer?.CustomerType ?? CustomerType.Individual;
         string advisorName = userNames.TryGetValue(ro.ServiceAdvisorId, out string? adv) ? adv : string.Empty;
         string? bayName = ro.ServiceBay?.Name;
+
+        var intakeMedia = ro.IntakeMedia
+            .OrderBy(m => m.UploadedAt)
+            .Select(m => new RoIntakeMediaDto(
+                m.Id,
+                m.Slot,
+                m.ObjectKey,
+                objectStorage.GeneratePresignedReadUrl(m.ObjectKey),
+                m.ContentType,
+                m.FileSizeBytes,
+                m.Caption,
+                m.UploadedAt))
+            .ToList();
 
         var revisions = ro.QuoteRevisions
             .OrderBy(r => r.RevisionNumber)
@@ -397,6 +449,18 @@ public static class RepairOrderDtoMapper
             .ToList();
 
         var orderedLines = ro.LineItems.OrderBy(li => li.Id).ToList();
+
+        List<RoLineItemMediaDto> MapLineMedia(RoLineItem li) => li.Media
+            .OrderBy(m => m.UploadedAt)
+            .Select(m => new RoLineItemMediaDto(
+                m.Id,
+                m.MediaType,
+                m.ObjectKey,
+                objectStorage.GeneratePresignedReadUrl(m.ObjectKey),
+                m.ContentType,
+                m.Caption,
+                m.UploadedAt))
+            .ToList();
 
         return role switch
         {
@@ -443,6 +507,7 @@ public static class RepairOrderDtoMapper
                 ro.CancelledAt,
                 ro.ExpiredAt,
                 ro.CancelReason,
+                intakeMedia,
                 revisions,
                 orderedLines.Select(li => new AdminRoLineItemDto(
                     li.Id,
@@ -481,7 +546,8 @@ public static class RepairOrderDtoMapper
                     li.CompletedAt,
                     li.WarrantyMonths,
                     li.WarrantyKm,
-                    li.WarrantyExpiresAt)).ToList()),
+                    li.WarrantyExpiresAt,
+                    MapLineMedia(li))).ToList()),
 
             UserRole.WarehouseKeeper => new WarehouseRoDetailDto(
                 ro.Id,
@@ -533,8 +599,11 @@ public static class RepairOrderDtoMapper
                 ro.QcNote,
                 ro.ReceivedAt,
                 ro.InProgressAt,
+                intakeMedia,
                 orderedLines
-                    .Where(li => li.LineItemType == LineItemType.Labor && li.ApprovalStatus == ApprovalStatus.Approved)
+                    .Where(li => li.LineItemType == LineItemType.Labor &&
+                                 li.ApprovalStatus == ApprovalStatus.Approved &&
+                                 (!currentUserId.HasValue || li.TechnicianId == currentUserId.Value))
                     .Select(li => new TechnicianTaskDto(
                         li.Id,
                         li.ItemCode,
@@ -546,7 +615,8 @@ public static class RepairOrderDtoMapper
                         li.TechnicianId.HasValue && userNames.TryGetValue(li.TechnicianId.Value, out string? tech) ? tech : null,
                         li.LaborTaskStatus,
                         li.StartedAt,
-                        li.CompletedAt))
+                        li.CompletedAt,
+                        MapLineMedia(li)))
                     .ToList(),
                 orderedLines
                     .Where(li => li.LineItemType is LineItemType.StockPart or LineItemType.BuyInPart && li.ApprovalStatus == ApprovalStatus.Approved)
@@ -558,7 +628,8 @@ public static class RepairOrderDtoMapper
                         li.Part?.ShelfLocation,
                         li.Unit,
                         li.Quantity,
-                        li.FulfillmentStatus))
+                        li.FulfillmentStatus,
+                        MapLineMedia(li)))
                     .ToList()),
 
             _ => new AdvisorRoDetailDto(
@@ -603,6 +674,7 @@ public static class RepairOrderDtoMapper
                 ro.CancelledAt,
                 ro.ExpiredAt,
                 ro.CancelReason,
+                intakeMedia,
                 revisions,
                 orderedLines.Select(li => new AdvisorRoLineItemDto(
                     li.Id,
@@ -637,11 +709,12 @@ public static class RepairOrderDtoMapper
                     li.CompletedAt,
                     li.WarrantyMonths,
                     li.WarrantyKm,
-                    li.WarrantyExpiresAt)).ToList())
+                    li.WarrantyExpiresAt,
+                    MapLineMedia(li))).ToList())
         };
     }
 
-    public static object MapListItemForRole(RepairOrder ro, UserRole? role)
+    public static object MapListItemForRole(RepairOrder ro, UserRole? role, Guid? currentUserId = null)
     {
         string plate = ro.Vehicle?.DisplayPlate ?? string.Empty;
         string brandModel = ro.Vehicle is null ? string.Empty : $"{ro.Vehicle.Brand} {ro.Vehicle.Model}".Trim();
@@ -691,7 +764,8 @@ public static class RepairOrderDtoMapper
                 ro.KanbanStage,
                 ro.LineItems.Count(li =>
                     li.LineItemType == LineItemType.Labor &&
-                    li.ApprovalStatus == ApprovalStatus.Approved),
+                    li.ApprovalStatus == ApprovalStatus.Approved &&
+                    (!currentUserId.HasValue || li.TechnicianId == currentUserId.Value)),
                 ro.ReceivedAt),
 
             _ => new AdvisorRoListItemDto(

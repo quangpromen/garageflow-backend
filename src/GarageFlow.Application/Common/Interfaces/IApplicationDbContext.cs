@@ -30,5 +30,6 @@ public interface IApplicationDbContext
     DbSet<DebtSettlement> DebtSettlements { get; }
     DbSet<MaintenanceReminder> MaintenanceReminders { get; }
 
+    void ClearChangeTracker();
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

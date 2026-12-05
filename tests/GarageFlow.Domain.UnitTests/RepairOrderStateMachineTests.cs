@@ -458,4 +458,97 @@ public class RepairOrderStateMachineTests
         act.Should().Throw<DomainException>()
             .Where(ex => ex.ErrorCode == ErrorCodes.BayAlreadyOccupied && ex.StatusCode == 409);
     }
+
+    [Fact]
+    public void FailQc_WithoutBay_ThenReassignBayWhileInProgress_ShouldOccupyBaySuccessfully()
+    {
+        var (ro, _, _, techId, bay1) = CreateReceivedRoWithRefs();
+        var bay2 = ServiceBay.Create("BAY-02", "Cầu nâng 2", BayType.GeneralRepair, 2);
+
+        ro.SaveQuoteDraft(null, 0m, r => BuildSampleLines(ro.Id, r, Guid.Empty, Guid.Empty, techId, includePart: false, includeBuyIn: false), BaseTime);
+        var (_, hash) = MagicLinkTokenGenerator.Generate();
+        var rev = ro.SendInitialQuote(UserRole.ServiceAdvisor, hash, BaseTime.AddMinutes(5));
+        ro.ApproveQuoteRevision(rev.Id, ro.LineItems.Select(l => l.Id).ToList(), _ => 0m, BaseTime.AddMinutes(10));
+        ro.AssignBayAndStart(bay1, BaseTime.AddMinutes(15));
+
+        var labor = ro.LineItems.Single();
+        ro.StartLaborTask(labor.Id, BaseTime.AddMinutes(20));
+        ro.CompleteLaborTask(labor.Id, BaseTime.AddMinutes(30));
+        ro.SubmitForQc(bay1, BaseTime.AddMinutes(35));
+        ro.ServiceBayId.Should().BeNull();
+
+        ro.FailQc(UuidV7.NewGuid(BaseTime), "Cần chỉnh lại độ chụm");
+        ro.Status.Should().Be(RepairOrderStatus.InProgress);
+        ro.ServiceBayId.Should().BeNull();
+
+        ro.AssignBayAndStart(bay2, BaseTime.AddMinutes(40));
+        ro.ServiceBayId.Should().Be(bay2.Id);
+        bay2.Status.Should().Be(BayStatus.Occupied);
+        bay2.CurrentRepairOrderId.Should().Be(ro.Id);
+    }
+
+    [Fact]
+    public void FailQc_WithOptionalReworkBay_ShouldOccupyBayImmediately()
+    {
+        var (ro, _, _, techId, bay1) = CreateReceivedRoWithRefs();
+        var bay2 = ServiceBay.Create("BAY-02", "Cầu nâng 2", BayType.GeneralRepair, 2);
+
+        ro.SaveQuoteDraft(null, 0m, r => BuildSampleLines(ro.Id, r, Guid.Empty, Guid.Empty, techId, includePart: false, includeBuyIn: false), BaseTime);
+        var (_, hash) = MagicLinkTokenGenerator.Generate();
+        var rev = ro.SendInitialQuote(UserRole.ServiceAdvisor, hash, BaseTime.AddMinutes(5));
+        ro.ApproveQuoteRevision(rev.Id, ro.LineItems.Select(l => l.Id).ToList(), _ => 0m, BaseTime.AddMinutes(10));
+        ro.AssignBayAndStart(bay1, BaseTime.AddMinutes(15));
+
+        var labor = ro.LineItems.Single();
+        ro.StartLaborTask(labor.Id, BaseTime.AddMinutes(20));
+        ro.CompleteLaborTask(labor.Id, BaseTime.AddMinutes(30));
+        ro.SubmitForQc(bay1, BaseTime.AddMinutes(35));
+
+        ro.FailQc(UuidV7.NewGuid(BaseTime), "Cần xử lý lại trên cầu nâng 2", reworkBay: bay2);
+        ro.Status.Should().Be(RepairOrderStatus.InProgress);
+        ro.ServiceBayId.Should().Be(bay2.Id);
+        bay2.Status.Should().Be(BayStatus.Occupied);
+        bay2.CurrentRepairOrderId.Should().Be(ro.Id);
+    }
+
+    [Fact]
+    public void AssignBayAndStart_WhenInProgressAndBayAlreadyAssigned_ShouldThrowRoInvalidStateTransition()
+    {
+        var (ro, _, _, techId, bay1) = CreateReceivedRoWithRefs();
+        var bay2 = ServiceBay.Create("BAY-02", "Cầu nâng 2", BayType.GeneralRepair, 2);
+
+        ro.SaveQuoteDraft(null, 0m, r => BuildSampleLines(ro.Id, r, Guid.Empty, Guid.Empty, techId, includePart: false, includeBuyIn: false), BaseTime);
+        var (_, hash) = MagicLinkTokenGenerator.Generate();
+        var rev = ro.SendInitialQuote(UserRole.ServiceAdvisor, hash, BaseTime.AddMinutes(5));
+        ro.ApproveQuoteRevision(rev.Id, ro.LineItems.Select(l => l.Id).ToList(), _ => 0m, BaseTime.AddMinutes(10));
+        ro.AssignBayAndStart(bay1, BaseTime.AddMinutes(15));
+
+        Action act = () => ro.AssignBayAndStart(bay2, BaseTime.AddMinutes(20));
+        act.Should().Throw<DomainException>()
+            .Where(ex => ex.ErrorCode == ErrorCodes.RoInvalidStateTransition && ex.StatusCode == 422);
+    }
+
+    [Fact]
+    public void ApproveQuoteRevision_PartialReserve_ShouldMarkShortageAndStillApproveRo()
+    {
+        var (ro, partId, _, _, _) = CreateReceivedRoWithRefs();
+        ro.SaveQuoteDraft(null, 0m, r =>
+        [
+            RoLineItem.CreateStockPart(
+                ro.Id, r, partId, "PT-001", "Bugi", "Cái",
+                4m, 200_000m, 320_000m, 0m, 10m,
+                DviRiskLevel.Red, true, 12, 20_000, null, BaseTime)
+        ], BaseTime);
+
+        var (_, hash) = MagicLinkTokenGenerator.Generate();
+        var rev = ro.SendInitialQuote(UserRole.ServiceAdvisor, hash, BaseTime.AddMinutes(5));
+
+        ro.ApproveQuoteRevision(rev.Id, ro.LineItems.Select(l => l.Id).ToList(), _ => 1m, BaseTime.AddMinutes(10));
+
+        ro.Status.Should().Be(RepairOrderStatus.Approved);
+        ro.KanbanStage.Should().Be(KanbanStage.WaitingParts);
+        var line = ro.LineItems.Single();
+        line.ReservedQty.Should().Be(1m);
+        line.FulfillmentStatus.Should().Be(FulfillmentStatus.Shortage);
+    }
 }

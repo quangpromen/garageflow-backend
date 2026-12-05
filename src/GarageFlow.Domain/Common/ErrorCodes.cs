@@ -7,6 +7,8 @@ public static class ErrorCodes
     public const string Forbidden = "FORBIDDEN";
     public const string ResourceNotFound = "RESOURCE_NOT_FOUND";
     public const string DviTokenInvalid = "DVI_TOKEN_INVALID";
+    public const string DviPhoneVerificationFailed = "DVI_PHONE_VERIFICATION_FAILED";
+    public const string RateLimitExceeded = "RATE_LIMIT_EXCEEDED";
     public const string ConcurrencyConflict = "CONCURRENCY_CONFLICT";
     public const string DuplicateLicensePlate = "DUPLICATE_LICENSE_PLATE";
     public const string DuplicateVin = "DUPLICATE_VIN";

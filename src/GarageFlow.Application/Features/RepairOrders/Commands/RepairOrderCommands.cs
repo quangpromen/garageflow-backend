@@ -249,6 +249,8 @@ public sealed class CreateRepairOrderCommandValidator : AbstractValidator<Create
 public sealed class CreateRepairOrderCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<CreateRepairOrderCommand, object>
 {
@@ -313,7 +315,21 @@ public sealed class CreateRepairOrderCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                vehicle.DisplayPlate,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                null,
+                "RO_CREATED",
+                now),
+            cancellationToken);
+
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }
 
@@ -339,6 +355,7 @@ public sealed class SaveQuoteDraftCommandValidator : AbstractValidator<SaveQuote
 public sealed class SaveQuoteDraftCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
     TimeProvider timeProvider)
     : IRequestHandler<SaveQuoteDraftCommand, object>
 {
@@ -394,7 +411,8 @@ public sealed class SaveQuoteDraftCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }
 
@@ -415,6 +433,7 @@ public sealed class ApproveDiscountOverrideCommandValidator : AbstractValidator<
 public sealed class ApproveDiscountOverrideCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
     TimeProvider timeProvider)
     : IRequestHandler<ApproveDiscountOverrideCommand, object>
 {
@@ -450,7 +469,8 @@ public sealed class ApproveDiscountOverrideCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }
 
@@ -460,6 +480,7 @@ public sealed record SendQuoteCommand(Guid RepairOrderId) : IRequest<SendQuoteRe
 public sealed class SendQuoteCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<SendQuoteCommand, SendQuoteResponseDto>
 {
@@ -471,6 +492,8 @@ public sealed class SendQuoteCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
+            .Include(r => r.ServiceBay)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -481,6 +504,19 @@ public sealed class SendQuoteCommandHandler(
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                "QUOTE_SENT",
+                now),
+            cancellationToken);
 
         return new SendQuoteResponseDto(
             ro.Id,
@@ -517,6 +553,7 @@ public sealed class CreateSupplementalQuoteCommandValidator : AbstractValidator<
 public sealed class CreateSupplementalQuoteCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<CreateSupplementalQuoteCommand, SendQuoteResponseDto>
 {
@@ -528,6 +565,8 @@ public sealed class CreateSupplementalQuoteCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
+            .Include(r => r.ServiceBay)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -555,6 +594,19 @@ public sealed class CreateSupplementalQuoteCommandHandler(
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                "SUPPLEMENTAL_QUOTE_SENT",
+                now),
+            cancellationToken);
 
         return new SendQuoteResponseDto(
             ro.Id,
@@ -593,6 +645,8 @@ public sealed class ApproveByAdvisorCommandValidator : AbstractValidator<Approve
 public sealed class ApproveByAdvisorCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<ApproveByAdvisorCommand, object>
 {
@@ -605,6 +659,8 @@ public sealed class ApproveByAdvisorCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
+            .Include(r => r.ServiceBay)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -618,6 +674,9 @@ public sealed class ApproveByAdvisorCommandHandler(
                 .OrderByDescending(r => r.RevisionNumber)
                 .FirstOrDefault()
                 ?? throw DomainException.BusinessRule(ErrorCodes.RoInvalidStateTransition, "Không có phiên bản báo giá nào đang ở trạng thái Sent để duyệt.");
+
+        var shortages = new List<ShortagePartPayload>();
+        int approvedLineCount = 0;
 
         if (request.DeclineAll)
         {
@@ -701,6 +760,18 @@ public sealed class ApproveByAdvisorCommandHandler(
                             now));
                     }
 
+                    if (qtyToReserve < line.Quantity)
+                    {
+                        shortages.Add(new ShortagePartPayload(
+                            line.Id,
+                            part.Id,
+                            part.Sku,
+                            part.Name,
+                            line.Quantity,
+                            qtyToReserve,
+                            line.Quantity - qtyToReserve));
+                    }
+
                     return qtyToReserve;
                 },
                 now,
@@ -709,6 +780,10 @@ public sealed class ApproveByAdvisorCommandHandler(
                 null,
                 request.AdvisorNote,
                 null);
+
+            approvedLineCount = ro.LineItems.Count(li =>
+                li.QuoteRevisionId == targetRevision.Id &&
+                li.ApprovalStatus == ApprovalStatus.Approved);
 
             db.AuditLogs.Add(AuditLog.Create(
                 actorId,
@@ -727,11 +802,54 @@ public sealed class ApproveByAdvisorCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        string displayPlate = ro.Vehicle?.DisplayPlate ?? string.Empty;
+        if (!request.DeclineAll)
+        {
+            await notifier.NotifyQuoteApprovedByCustomerAsync(
+                new QuoteApprovedByCustomerEvent(
+                    ro.Id,
+                    ro.RoNumber,
+                    displayPlate,
+                    targetRevision.RevisionNumber,
+                    targetRevision.IsSupplemental,
+                    approvedLineCount,
+                    shortages.Count,
+                    ro.KanbanStage,
+                    now),
+                cancellationToken);
+
+            if (shortages.Count > 0)
+            {
+                await notifier.NotifyPartShortageDetectedAsync(
+                    new PartShortageDetectedEvent(
+                        ro.Id,
+                        ro.RoNumber,
+                        displayPlate,
+                        shortages,
+                        now),
+                    cancellationToken);
+            }
+        }
+
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                displayPlate,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                ro.ServiceBay?.Name,
+                request.DeclineAll ? "QUOTE_DECLINED_BY_ADVISOR" : "QUOTE_APPROVED_BY_ADVISOR",
+                now),
+            cancellationToken);
+
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }
 
-// 7. Assign Bay & Start (Approved -> InProgress)
+// 7. Assign Bay & Start (Approved -> InProgress, or InProgress with null ServiceBayId -> assign bay)
 public sealed record AssignBayAndStartCommand(
     Guid RepairOrderId,
     Guid ServiceBayId) : IRequest<object>;
@@ -748,6 +866,8 @@ public sealed class AssignBayAndStartCommandValidator : AbstractValidator<Assign
 public sealed class AssignBayAndStartCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<AssignBayAndStartCommand, object>
 {
@@ -757,6 +877,7 @@ public sealed class AssignBayAndStartCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -771,7 +892,21 @@ public sealed class AssignBayAndStartCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                bay.Id,
+                bay.Name,
+                "BAY_ASSIGNED",
+                now),
+            cancellationToken);
+
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }
 
@@ -781,6 +916,8 @@ public sealed record SubmitQcCommand(Guid RepairOrderId) : IRequest<object>;
 public sealed class SubmitQcCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<SubmitQcCommand, object>
 {
@@ -790,6 +927,7 @@ public sealed class SubmitQcCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .Include(r => r.ServiceBay)
@@ -801,16 +939,31 @@ public sealed class SubmitQcCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                null,
+                "QC_SUBMITTED",
+                now),
+            cancellationToken);
+
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }
 
-// 9. QC Review (Pass: QC -> Completed | Fail: QC -> InProgress)
+// 9. QC Review (Pass: QC -> Completed | Fail: QC -> InProgress with optional rework ServiceBayId)
 public sealed record QcReviewCommand(
     Guid RepairOrderId,
     bool Passed,
     string? QcNote = null,
-    IReadOnlyList<Guid>? ReworkLaborLineItemIds = null) : IRequest<object>;
+    IReadOnlyList<Guid>? ReworkLaborLineItemIds = null,
+    Guid? ServiceBayId = null) : IRequest<object>;
 
 public sealed class QcReviewCommandValidator : AbstractValidator<QcReviewCommand>
 {
@@ -828,6 +981,8 @@ public sealed class QcReviewCommandValidator : AbstractValidator<QcReviewCommand
 public sealed class QcReviewCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<QcReviewCommand, object>
 {
@@ -840,24 +995,47 @@ public sealed class QcReviewCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
             ?? throw DomainException.NotFound($"Không tìm thấy lệnh sửa chữa '{request.RepairOrderId}'.");
 
+        ServiceBay? reworkBay = null;
         if (request.Passed)
         {
             ro.PassQc(inspectorId, request.QcNote, now);
         }
         else
         {
-            ro.FailQc(inspectorId, request.QcNote ?? string.Empty, request.ReworkLaborLineItemIds);
+            if (request.ServiceBayId.HasValue)
+            {
+                reworkBay = await db.ServiceBays
+                    .FirstOrDefaultAsync(b => b.Id == request.ServiceBayId.Value, cancellationToken)
+                    ?? throw DomainException.NotFound($"Không tìm thấy cầu nâng '{request.ServiceBayId.Value}'.");
+            }
+
+            ro.FailQc(inspectorId, request.QcNote ?? string.Empty, request.ReworkLaborLineItemIds, reworkBay);
         }
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                reworkBay?.Name,
+                request.Passed ? "QC_PASSED" : "QC_FAILED",
+                now),
+            cancellationToken);
+
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }
 
@@ -878,6 +1056,8 @@ public sealed class CancelRepairOrderCommandValidator : AbstractValidator<Cancel
 public sealed class CancelRepairOrderCommandHandler(
     IApplicationDbContext db,
     ICurrentUserService currentUser,
+    IObjectStorageService objectStorage,
+    IWorkshopNotifier notifier,
     TimeProvider timeProvider)
     : IRequestHandler<CancelRepairOrderCommand, object>
 {
@@ -890,6 +1070,7 @@ public sealed class CancelRepairOrderCommandHandler(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ro = await db.RepairOrders
+            .Include(r => r.Vehicle)
             .Include(r => r.QuoteRevisions)
             .Include(r => r.LineItems)
             .FirstOrDefaultAsync(r => r.Id == request.RepairOrderId, cancellationToken)
@@ -947,6 +1128,20 @@ public sealed class CancelRepairOrderCommandHandler(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, ro.Id, currentUser.RoleEnum, cancellationToken);
+        await notifier.NotifyKanbanUpdatedAsync(
+            new KanbanUpdatedEvent(
+                ro.Id,
+                ro.RoNumber,
+                ro.Vehicle?.DisplayPlate ?? string.Empty,
+                ro.Status,
+                ro.KanbanStage,
+                ro.ServiceBayId,
+                null,
+                "RO_CANCELLED",
+                now),
+            cancellationToken);
+
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db, objectStorage, ro.Id, currentUser.RoleEnum, currentUser.UserId, cancellationToken);
     }
 }

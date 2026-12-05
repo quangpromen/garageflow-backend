@@ -52,6 +52,8 @@ public sealed class RoLineItem : Entity
 
     private RoLineItem() { }
 
+    public void AddMedia(RoLineItemMedia media) => _media.Add(media);
+
     public static RoLineItem SeedHistoricalApprovedPart(
         Guid repairOrderId,
         Guid quoteRevisionId,

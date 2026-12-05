@@ -36,6 +36,13 @@ public sealed class GetRepairOrdersQueryHandler(
             .Include(r => r.LineItems)
             .AsQueryable();
 
+        if (currentUser.RoleEnum == UserRole.Technician)
+        {
+            Guid techId = currentUser.UserId
+                ?? throw DomainException.Unauthorized("Không xác định được kỹ thuật viên.");
+            query = query.Where(r => r.LineItems.Any(li => li.TechnicianId == techId));
+        }
+
         if (request.Status.HasValue)
         {
             query = query.Where(r => r.Status == request.Status.Value);
@@ -81,7 +88,7 @@ public sealed class GetRepairOrdersQueryHandler(
             .ToListAsync(cancellationToken);
 
         var role = currentUser.RoleEnum;
-        var items = orders.Select(ro => RepairOrderDtoMapper.MapListItemForRole(ro, role)).ToList();
+        var items = orders.Select(ro => RepairOrderDtoMapper.MapListItemForRole(ro, role, currentUser.UserId)).ToList();
 
         return new PagedResult<object>(items, totalCount, page, pageSize);
     }
@@ -91,11 +98,18 @@ public sealed record GetRepairOrderByIdQuery(Guid Id) : IRequest<object>;
 
 public sealed class GetRepairOrderByIdQueryHandler(
     IApplicationDbContext db,
-    ICurrentUserService currentUser)
+    ICurrentUserService currentUser,
+    IObjectStorageService objectStorage)
     : IRequestHandler<GetRepairOrderByIdQuery, object>
 {
     public async Task<object> Handle(GetRepairOrderByIdQuery request, CancellationToken cancellationToken)
     {
-        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(db, request.Id, currentUser.RoleEnum, cancellationToken);
+        return await RepairOrderDtoMapper.LoadDetailForRoleAsync(
+            db,
+            objectStorage,
+            request.Id,
+            currentUser.RoleEnum,
+            currentUser.UserId,
+            cancellationToken);
     }
 }

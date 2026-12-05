@@ -132,6 +132,11 @@ public sealed class RoQuoteRevision : Entity
                 ErrorCodes.RoInvalidStateTransition,
                 $"Chỉ có thể từ chối báo giá đang ở trạng thái Sent (hiện tại: {Status}).");
 
+        if (ExpiresAt.HasValue && respondedAt > ExpiresAt.Value)
+            throw DomainException.BusinessRule(
+                ErrorCodes.DviQuoteExpired,
+                "Báo giá đã hết hạn hiệu lực 7 ngày. Vui lòng yêu cầu Cố vấn gửi lại báo giá mới.");
+
         Status = QuoteRevisionStatus.Declined;
         RespondedAt = respondedAt;
         VerifiedPhoneLast4 = NormalizeOptional(verifiedPhoneLast4, 4);
