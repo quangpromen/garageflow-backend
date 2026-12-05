@@ -1,25 +1,197 @@
+using System.Text;
+using System.Text.Json.Serialization;
+using GarageFlow.Api.Middleware;
+using GarageFlow.Api.Services;
+using GarageFlow.Application;
+using GarageFlow.Application.Common.Interfaces;
+using GarageFlow.Application.Common.Security;
+using GarageFlow.Domain.Common;
+using GarageFlow.Domain.Enums;
+using GarageFlow.Infrastructure;
+using GarageFlow.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 
-builder.Services.AddControllers();
-// Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
+builder.Services.AddApplication();
+builder.Services.AddInfrastructure(builder.Configuration);
+
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    });
+
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
+
+// AI-RULE-13: Explicit CORS Policy for Polyrepo with AllowCredentials()
+string[] allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("GarageFlowCors", policy =>
+    {
+        if (allowedOrigins.Length > 0)
+        {
+            policy.WithOrigins(allowedOrigins)
+                .AllowAnyHeader()
+                .AllowAnyMethod()
+                .AllowCredentials();
+        }
+        else
+        {
+            policy.AllowAnyOrigin()
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
+    });
+});
+
+// JWT Bearer + SignalR query string access_token support (AI-RULE-13)
+string jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "GarageFlow.Api";
+string jwtAudience = builder.Configuration["Jwt:Audience"] ?? "GarageFlow.Client";
+string jwtSecret = builder.Configuration["Jwt:Secret"]
+    ?? throw new InvalidOperationException("Jwt:Secret is missing.");
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtIssuer,
+            ValidateAudience = true,
+            ValidAudience = jwtAudience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                string? accessToken = context.Request.Query["access_token"];
+                PathString path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
+            OnChallenge = async context =>
+            {
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.ContentType = "application/problem+json";
+
+                var problem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status401Unauthorized,
+                    Title = "Chưa xác thực",
+                    Detail = "Token xác thực không hợp lệ hoặc đã hết hạn.",
+                    Instance = context.Request.Path
+                };
+                problem.Extensions["errorCode"] = ErrorCodes.Unauthorized;
+                await context.Response.WriteAsJsonAsync(problem);
+            },
+            OnForbidden = async context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/problem+json";
+
+                var problem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Không có quyền truy cập",
+                    Detail = "Tài khoản hiện tại không có quyền thực hiện thao tác này.",
+                    Instance = context.Request.Path
+                };
+                problem.Extensions["errorCode"] = ErrorCodes.Forbidden;
+                await context.Response.WriteAsJsonAsync(problem);
+            }
+        };
+    });
+
+// 4 Authorization Policies
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(Policies.AdminOnly, policy => policy.RequireRole(nameof(UserRole.Admin)))
+    .AddPolicy(Policies.FrontDesk, policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.ServiceAdvisor)))
+    .AddPolicy(Policies.WarehouseOps, policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.WarehouseKeeper)))
+    .AddPolicy(Policies.WorkshopStaff, policy => policy.RequireRole(
+        nameof(UserRole.Admin),
+        nameof(UserRole.ServiceAdvisor),
+        nameof(UserRole.WarehouseKeeper),
+        nameof(UserRole.Technician)));
+
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "GarageFlow ERP API",
+        Version = "v1",
+        Description = "Vertical ERP cho Gara Sửa chữa & Bảo dưỡng Ô tô (.NET 8 Clean Architecture)"
+    });
+
+    var securityScheme = new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Description = "Nhập JWT Bearer token (ví dụ: Bearer {token})",
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Reference = new OpenApiReference
+        {
+            Type = ReferenceType.SecurityScheme,
+            Id = JwtBearerDefaults.AuthenticationScheme
+        }
+    };
+
+    options.AddSecurityDefinition(JwtBearerDefaults.AuthenticationScheme, securityScheme);
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        { securityScheme, Array.Empty<string>() }
+    });
+});
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
+app.UseExceptionHandler();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+else
+{
+    app.UseHttpsRedirection();
+}
 
-app.UseHttpsRedirection();
-
+app.UseCors("GarageFlowCors");
+app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
 
+if (!EF.IsDesignTime)
+{
+    using var scope = app.Services.CreateScope();
+    var seeder = scope.ServiceProvider.GetRequiredService<InitialDataSeeder>();
+    await seeder.SeedAsync();
+}
+
 app.Run();
+
+public partial class Program;
