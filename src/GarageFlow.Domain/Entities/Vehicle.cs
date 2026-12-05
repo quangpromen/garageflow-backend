@@ -141,4 +141,11 @@ public sealed class Vehicle : AggregateRoot
         NextMaintenanceDueDate = nextDueDate;
         NextMaintenanceOdo = nextOdo;
     }
+
+    public void ClearMaintenanceSchedule()
+    {
+        LastServicePaidAt = null;
+        NextMaintenanceDueDate = null;
+        NextMaintenanceOdo = null;
+    }
 }

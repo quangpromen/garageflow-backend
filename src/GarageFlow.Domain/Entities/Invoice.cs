@@ -75,6 +75,32 @@ public sealed class Invoice : AggregateRoot
 
     public void AddAllocation(PaymentAllocation allocation) => _paymentAllocations.Add(allocation);
 
+    public void EnsureAllocationsBalanced()
+    {
+        decimal totalAllocated = _paymentAllocations.Sum(a => a.Amount);
+        if (totalAllocated != GrandTotalInclVat)
+        {
+            throw DomainException.BusinessRule(
+                ErrorCodes.InvalidDomainOperation,
+                $"Tổng số tiền phân bổ thanh toán ({totalAllocated:N0} VNĐ) không khớp với tổng thanh toán hóa đơn ({GrandTotalInclVat:N0} VNĐ).");
+        }
+    }
+
+    public void Void(Guid adminUserId, string reason, DateTimeOffset voidedAt)
+    {
+        if (Status != InvoiceStatus.Issued)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Chỉ có thể hủy hóa đơn đang ở trạng thái phát hành (Issued).");
+        if (adminUserId == Guid.Empty)
+            throw new DomainException(ErrorCodes.ValidationError, "Mã Admin thực hiện hủy hóa đơn không hợp lệ.", 400);
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5)
+            throw new DomainException(ErrorCodes.ValidationError, "Lý do hủy hóa đơn bắt buộc tối thiểu 5 ký tự.", 400);
+
+        Status = InvoiceStatus.Voided;
+        VoidedByAdminId = adminUserId;
+        VoidedAt = voidedAt;
+        VoidReason = reason.Trim();
+    }
+
     public void ApplyClaimWriteOff(decimal writeOffAmount)
     {
         if (Status != InvoiceStatus.Issued)
@@ -138,4 +164,6 @@ public sealed class PaymentAllocation : Entity
             PaidAt = paidAt
         };
     }
+
+    public void DetachReceivableForVoid() => ReceivableId = null;
 }

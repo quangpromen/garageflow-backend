@@ -1,8 +1,12 @@
 using GarageFlow.Application.Common.Interfaces;
 using GarageFlow.Infrastructure.Auth;
+using GarageFlow.Infrastructure.Jobs;
+using GarageFlow.Infrastructure.Pdf;
 using GarageFlow.Infrastructure.Persistence;
 using GarageFlow.Infrastructure.Persistence.Interceptors;
 using GarageFlow.Infrastructure.Storage;
+using Hangfire;
+using Hangfire.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,6 +72,43 @@ public static class DependencyInjection
             }
         });
         services.AddSingleton<IObjectStorageService, MinioS3StorageService>();
+
+        services.Configure<PdfOptions>(opts =>
+        {
+            opts.GarageName = configuration["GarageInfo:Name"] ?? "GARAGEFLOW AUTO SERVICE CENTER";
+            opts.GarageAddress = configuration["GarageInfo:Address"] ?? "Số 88 Phạm Hùng, Nam Từ Liêm, Hà Nội";
+            opts.GaragePhone = configuration["GarageInfo:Phone"] ?? "1900 6868 - Hotline: 0901 000 001";
+            opts.GarageTaxCode = configuration["GarageInfo:TaxCode"] ?? "0109988776";
+            opts.FrontendBaseUrl = configuration["Frontend:BaseUrl"] ?? "http://localhost:5173";
+        });
+        QuestPdfDocumentService.EnsureInitialized();
+        services.AddSingleton<IRepairOrderPdfService, QuestPdfDocumentService>();
+
+        services.AddScoped<ExpireStaleQuotesJob>();
+        services.AddScoped<MaintenanceReminderScanJob>();
+
+        bool hangfireEnabled = !bool.TryParse(configuration["Hangfire:Enabled"], out bool hfEnabled) || hfEnabled;
+        bool hangfireEnableServer = !bool.TryParse(configuration["Hangfire:EnableServer"], out bool hfServer) || hfServer;
+
+        if (hangfireEnabled)
+        {
+            services.AddHangfire(config => config
+                .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+                .UseSimpleAssemblyNameTypeSerializer()
+                .UseRecommendedSerializerSettings()
+                .UsePostgreSqlStorage(
+                    c => c.UseNpgsqlConnection(connectionString),
+                    new PostgreSqlStorageOptions
+                    {
+                        SchemaName = "hangfire",
+                        PrepareSchemaIfNecessary = true
+                    }));
+
+            if (hangfireEnableServer)
+            {
+                services.AddHangfireServer();
+            }
+        }
 
         services.AddScoped<InitialDataSeeder>();
 

@@ -58,4 +58,43 @@ public static class DocumentNumberGenerator
 
         return candidate;
     }
+
+    public static async Task<string> NextInvoiceNumberAsync(
+        IApplicationDbContext db,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        string prefix = $"INV-{now:yyyyMM}-";
+        int seq = await db.Invoices.CountAsync(i => i.InvoiceNumber.StartsWith(prefix), cancellationToken) + 1;
+        string candidate = $"{prefix}{seq:D4}";
+
+        while (await db.Invoices.AnyAsync(i => i.InvoiceNumber == candidate, cancellationToken))
+        {
+            seq++;
+            candidate = $"{prefix}{seq:D4}";
+        }
+
+        return candidate;
+    }
+
+    public static async Task<string> NextReceivableNumberAsync(
+        IApplicationDbContext db,
+        DateTimeOffset now,
+        CancellationToken cancellationToken,
+        ISet<string>? inMemoryReserved = null)
+    {
+        string prefix = $"AR-{now:yyyyMM}-";
+        int seq = await db.AccountsReceivables.CountAsync(a => a.ArNumber.StartsWith(prefix), cancellationToken) + 1;
+        string candidate = $"{prefix}{seq:D4}";
+
+        while ((inMemoryReserved is not null && inMemoryReserved.Contains(candidate)) ||
+               await db.AccountsReceivables.AnyAsync(a => a.ArNumber == candidate, cancellationToken))
+        {
+            seq++;
+            candidate = $"{prefix}{seq:D4}";
+        }
+
+        inMemoryReserved?.Add(candidate);
+        return candidate;
+    }
 }

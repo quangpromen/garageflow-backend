@@ -51,6 +51,7 @@ public sealed class GarageFlowWebApplicationFactory : WebApplicationFactory<Prog
         builder.UseSetting("Jwt:Secret", "GarageFlow_IntegrationTests_SuperSecretKey_Min32Chars!");
         builder.UseSetting("RateLimiting:DviPortal:PermitLimit", "200");
         builder.UseSetting("RateLimiting:DviPortal:WindowMinutes", "1");
+        builder.UseSetting("Hangfire:EnableServer", "false");
 
         builder.ConfigureServices(services =>
         {

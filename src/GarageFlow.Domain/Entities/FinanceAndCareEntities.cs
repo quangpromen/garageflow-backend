@@ -53,6 +53,38 @@ public sealed class AccountsReceivable : AggregateRoot
             CreatedAt = createdAt
         };
     }
+
+    public void RecordCollection(decimal amount)
+    {
+        if (amount <= 0m)
+            throw new DomainException(ErrorCodes.ValidationError, "Số tiền thu nợ phải lớn hơn 0.", 400);
+        if (Status == DebtStatus.Paid || RemainingAmount <= 0m)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Khoản công nợ phải thu đã được tất toán trước đó.");
+
+        decimal rounded = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (rounded > RemainingAmount)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, $"Số tiền thu ({rounded:N0} VNĐ) vượt quá dư nợ còn lại ({RemainingAmount:N0} VNĐ).");
+
+        PaidAmount = Math.Round(PaidAmount + rounded, 2, MidpointRounding.AwayFromZero);
+        RemainingAmount = Math.Round(RemainingAmount - rounded, 2, MidpointRounding.AwayFromZero);
+        Status = RemainingAmount == 0m ? DebtStatus.Paid : DebtStatus.Partial;
+    }
+
+    public void RecordClaimWriteOff(decimal amount)
+    {
+        if (amount <= 0m)
+            throw new DomainException(ErrorCodes.ValidationError, "Số tiền giảm trừ chế tài phải lớn hơn 0.", 400);
+        if (Status == DebtStatus.Paid || RemainingAmount <= 0m)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Khoản công nợ phải thu đã được tất toán trước đó.");
+
+        decimal rounded = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (rounded > RemainingAmount)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, $"Số tiền giảm trừ chế tài ({rounded:N0} VNĐ) vượt quá dư nợ còn lại ({RemainingAmount:N0} VNĐ).");
+
+        WriteOffAmount = Math.Round(WriteOffAmount + rounded, 2, MidpointRounding.AwayFromZero);
+        RemainingAmount = Math.Round(RemainingAmount - rounded, 2, MidpointRounding.AwayFromZero);
+        Status = RemainingAmount == 0m ? DebtStatus.Paid : DebtStatus.Partial;
+    }
 }
 
 public sealed class AccountsPayable : AggregateRoot
@@ -109,6 +141,22 @@ public sealed class AccountsPayable : AggregateRoot
             Status = DebtStatus.Unpaid,
             CreatedAt = createdAt
         };
+    }
+
+    public void RecordPayment(decimal amount)
+    {
+        if (amount <= 0m)
+            throw new DomainException(ErrorCodes.ValidationError, "Số tiền thanh toán công nợ phải trả phải lớn hơn 0.", 400);
+        if (Status == DebtStatus.Paid || RemainingAmount <= 0m)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Khoản công nợ phải trả đã được tất toán trước đó.");
+
+        decimal rounded = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (rounded > RemainingAmount)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, $"Số tiền chi trả ({rounded:N0} VNĐ) vượt quá dư nợ còn lại ({RemainingAmount:N0} VNĐ).");
+
+        PaidAmount = Math.Round(PaidAmount + rounded, 2, MidpointRounding.AwayFromZero);
+        RemainingAmount = Math.Round(RemainingAmount - rounded, 2, MidpointRounding.AwayFromZero);
+        Status = RemainingAmount == 0m ? DebtStatus.Paid : DebtStatus.Partial;
     }
 }
 
@@ -195,5 +243,20 @@ public sealed class MaintenanceReminder : Entity
             Status = ReminderStatus.Pending,
             CreatedAt = createdAt
         };
+    }
+
+    public void UpdateStatus(ReminderStatus newStatus, DateTimeOffset now)
+    {
+        if (Status != ReminderStatus.Pending && newStatus == ReminderStatus.Pending)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Không thể chuyển lịch nhắc bảo dưỡng đã xử lý về trạng thái Pending.");
+
+        if (Status == ReminderStatus.ConvertedToRO && newStatus != ReminderStatus.ConvertedToRO)
+            throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Lịch nhắc đã được chuyển thành Lệnh sửa chữa (ConvertedToRO).");
+
+        Status = newStatus;
+        if (newStatus == ReminderStatus.Sent && !SentAt.HasValue)
+        {
+            SentAt = now;
+        }
     }
 }

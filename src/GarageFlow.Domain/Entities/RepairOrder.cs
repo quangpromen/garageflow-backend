@@ -474,17 +474,34 @@ public sealed class RepairOrder : AggregateRoot
             .FirstOrDefault()
             ?? throw DomainException.BusinessRule(ErrorCodes.InvalidDomainOperation, "Không tìm thấy báo giá đang gửi để đánh dấu quá hạn.");
 
-        sentRevision.MarkExpired(now);
+        ExpireQuoteRevision(sentRevision.Id, now);
+    }
 
-        foreach (var line in _lineItems.Where(li => li.QuoteRevisionId == sentRevision.Id && li.ApprovalStatus == ApprovalStatus.Pending))
+    public RoQuoteRevision ExpireQuoteRevision(Guid revisionId, DateTimeOffset now)
+    {
+        var revision = _quoteRevisions.FirstOrDefault(r => r.Id == revisionId)
+            ?? throw DomainException.NotFound($"Không tìm thấy phiên bản báo giá '{revisionId}'.");
+
+        revision.MarkExpired(now);
+
+        foreach (var line in _lineItems.Where(li => li.QuoteRevisionId == revision.Id && li.ApprovalStatus == ApprovalStatus.Pending))
         {
             line.Decline();
         }
 
-        Status = RepairOrderStatus.Expired;
-        ExpiredAt = now;
-        KanbanStage = KanbanStage.Closed;
+        if (!revision.IsSupplemental && Status == RepairOrderStatus.Quoted)
+        {
+            Status = RepairOrderStatus.Expired;
+            ExpiredAt = now;
+            KanbanStage = KanbanStage.Closed;
+        }
+        else if (revision.IsSupplemental)
+        {
+            RefreshKanbanStage();
+        }
+
         RecalculateTotals();
+        return revision;
     }
 
     public void AssignBayAndStart(ServiceBay bay, DateTimeOffset startedAt)
@@ -653,6 +670,60 @@ public sealed class RepairOrder : AggregateRoot
         QcNote = qcNote.Trim();
         Status = RepairOrderStatus.InProgress;
         RefreshKanbanStage();
+    }
+
+    public Invoice CheckoutAndCreateInvoice(string invoiceNumber, Guid issuedByUserId, DateTimeOffset paidAt)
+    {
+        if (Status != RepairOrderStatus.Completed)
+            throw DomainException.BusinessRule(
+                ErrorCodes.RoInvalidStateTransition,
+                $"Chỉ có thể quyết toán khi RO đang ở trạng thái Completed (hiện tại: {Status}).");
+
+        if (string.IsNullOrWhiteSpace(invoiceNumber))
+            throw new DomainException(ErrorCodes.ValidationError, "Số hóa đơn không được để trống.", 400);
+
+        if (issuedByUserId == Guid.Empty)
+            throw new DomainException(ErrorCodes.ValidationError, "Người xuất hóa đơn không hợp lệ.", 400);
+
+        RecalculateTotals();
+
+        var approvedLines = _lineItems
+            .Where(li => li.ApprovalStatus == ApprovalStatus.Approved)
+            .ToList();
+
+        // FR-FIN-03: NetRevenueExclVat excludes VAT
+        decimal netRevenueExclVat = approvedLines.Sum(x => x.NetAmount) - OrderDiscountAmount;
+
+        decimal stockPartsCostTotal = approvedLines
+            .Where(x => x.LineItemType == LineItemType.StockPart)
+            .Sum(x => Math.Round(x.IssuedQty * x.UnitCostSnapshot, 0, MidpointRounding.AwayFromZero));
+
+        decimal buyInPartsCostTotal = approvedLines
+            .Where(x => x.LineItemType == LineItemType.BuyInPart)
+            .Sum(x => Math.Round(x.Quantity * x.UnitCostSnapshot, 0, MidpointRounding.AwayFromZero));
+
+        // FR-WS-02 & FR-FIN-03: Commission only accrues for Labor lines that passed QC (QcVerified)
+        decimal technicianCommissionTotal = approvedLines
+            .Where(x => x.LineItemType == LineItemType.Labor && x.LaborTaskStatus == LaborTaskStatus.QcVerified)
+            .Sum(x => x.CommissionAmountSnapshot);
+
+        var invoice = Invoice.CreateIssued(
+            invoiceNumber,
+            Id,
+            CustomerId,
+            SubtotalAmount,
+            TotalDiscountAmount,
+            netRevenueExclVat,
+            VatAmount,
+            GrandTotalAmount,
+            stockPartsCostTotal,
+            buyInPartsCostTotal,
+            technicianCommissionTotal,
+            issuedByUserId,
+            paidAt);
+
+        MarkPaid(paidAt);
+        return invoice;
     }
 
     public void MarkPaid(DateTimeOffset paidAt)

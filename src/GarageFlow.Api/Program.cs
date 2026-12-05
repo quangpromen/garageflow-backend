@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using GarageFlow.Api.Hubs;
 using GarageFlow.Api.Middleware;
+using GarageFlow.Api.Security;
 using GarageFlow.Api.Services;
 using GarageFlow.Application;
 using GarageFlow.Application.Common.Interfaces;
@@ -10,7 +11,9 @@ using GarageFlow.Application.Common.Security;
 using GarageFlow.Domain.Common;
 using GarageFlow.Domain.Enums;
 using GarageFlow.Infrastructure;
+using GarageFlow.Infrastructure.Jobs;
 using GarageFlow.Infrastructure.Persistence;
+using Hangfire;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -242,6 +245,19 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+bool hangfireEnabled = !bool.TryParse(builder.Configuration["Hangfire:Enabled"], out bool hfEnabled) || hfEnabled;
+bool hangfireDashboardEnabled = !bool.TryParse(builder.Configuration["Hangfire:EnableDashboard"], out bool hfDash) || hfDash;
+bool allowAnonymousHangfireInDev = !bool.TryParse(builder.Configuration["Hangfire:AllowAnonymousDashboardInDevelopment"], out bool hfAnon) || hfAnon;
+
+if (hangfireEnabled && hangfireDashboardEnabled)
+{
+    app.UseHangfireDashboard("/hangfire", new DashboardOptions
+    {
+        DashboardTitle = "GarageFlow ERP — Hangfire Background Jobs",
+        Authorization = [new HangfireDashboardAuthorizationFilter(allowAnonymousHangfireInDev && app.Environment.IsDevelopment())]
+    });
+}
+
 app.MapControllers();
 app.MapHub<WorkshopHub>("/hubs/workshop");
 
@@ -250,6 +266,22 @@ if (!EF.IsDesignTime)
     using var scope = app.Services.CreateScope();
     var seeder = scope.ServiceProvider.GetRequiredService<InitialDataSeeder>();
     await seeder.SeedAsync();
+
+    if (hangfireEnabled)
+    {
+        var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
+        recurringJobs.AddOrUpdate<ExpireStaleQuotesJob>(
+            "expire-stale-quotes",
+            job => job.ExecuteAsync(CancellationToken.None),
+            "0 1 * * *",
+            new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
+        recurringJobs.AddOrUpdate<MaintenanceReminderScanJob>(
+            "maintenance-reminder-scan",
+            job => job.ExecuteAsync(CancellationToken.None),
+            "0 2 * * *",
+            new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    }
 }
 
 app.Run();

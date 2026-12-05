@@ -112,6 +112,45 @@ public sealed class GetDviQuoteByTokenQueryHandler(
             revisionLines.Where(l => l.DviRiskLevel == DviRiskLevel.Yellow).ToList(),
             revisionLines.Where(l => l.DviRiskLevel == DviRiskLevel.Green).ToList());
 
+        decimal subtotalAmount = ro.SubtotalAmount;
+        decimal orderDiscountAmount = ro.OrderDiscountAmount;
+        decimal totalDiscountAmount = ro.TotalDiscountAmount;
+        decimal vatAmount = ro.VatAmount;
+        decimal grandTotalAmount = ro.GrandTotalAmount;
+
+        if (revision.IsSupplemental)
+        {
+            var activeRevisionLines = ro.LineItems
+                .Where(li => li.QuoteRevisionId == revision.Id &&
+                             li.ApprovalStatus is ApprovalStatus.Pending or ApprovalStatus.Approved)
+                .ToList();
+
+            subtotalAmount = activeRevisionLines.Sum(x => x.GetGrossAmount());
+            decimal lineDiscountsTotal = activeRevisionLines.Sum(x => x.DiscountAmount);
+            decimal remainingAfterLine = subtotalAmount - lineDiscountsTotal;
+            orderDiscountAmount = Math.Round(remainingAfterLine * (ro.OrderDiscountPercent / 100m), 0, MidpointRounding.AwayFromZero);
+            totalDiscountAmount = lineDiscountsTotal + orderDiscountAmount;
+
+            if (ro.OrderDiscountPercent == 0m)
+            {
+                vatAmount = activeRevisionLines.Sum(x => x.VatAmount);
+            }
+            else
+            {
+                decimal totalVat = 0m;
+                foreach (var line in activeRevisionLines)
+                {
+                    decimal lineOrderDiscount = Math.Round(line.NetAmount * (ro.OrderDiscountPercent / 100m), 0, MidpointRounding.AwayFromZero);
+                    decimal netAfterOrder = Math.Max(0m, line.NetAmount - lineOrderDiscount);
+                    totalVat += Math.Round(netAfterOrder * (line.VatRate / 100m), 0, MidpointRounding.AwayFromZero);
+                }
+                vatAmount = totalVat;
+            }
+
+            decimal totalNetAfterAllDiscounts = remainingAfterLine - orderDiscountAmount;
+            grandTotalAmount = totalNetAfterAllDiscounts + vatAmount;
+        }
+
         return new DviQuoteViewDto(
             ro.Id,
             ro.RoNumber,
@@ -137,12 +176,12 @@ public sealed class GetDviQuoteByTokenQueryHandler(
             ro.CustomerSymptoms,
             ro.ExteriorConditionNote,
             ro.DiagnosticSummary,
-            ro.SubtotalAmount,
+            subtotalAmount,
             ro.OrderDiscountPercent,
-            ro.OrderDiscountAmount,
-            ro.TotalDiscountAmount,
-            ro.VatAmount,
-            ro.GrandTotalAmount,
+            orderDiscountAmount,
+            totalDiscountAmount,
+            vatAmount,
+            grandTotalAmount,
             intakeMedia,
             groups,
             revisionLines);

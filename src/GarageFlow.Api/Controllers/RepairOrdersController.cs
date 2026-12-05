@@ -210,6 +210,21 @@ public sealed class RepairOrdersController(ISender sender) : ControllerBase
         var result = await sender.Send(new CancelRepairOrderCommand(id, request.CancelReason), cancellationToken);
         return Ok(result);
     }
+
+    [HttpGet("{id:guid}/pdf/{type}")]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ExportPdf(
+        Guid id,
+        string type,
+        [FromQuery] string? token = null,
+        [FromQuery] Guid? revisionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var pdf = await sender.Send(
+            new ExportRepairOrderPdfQuery(id, type, token, revisionId),
+            cancellationToken);
+        return File(pdf.Content, pdf.ContentType, pdf.FileName);
+    }
 }
 
 public sealed record SaveQuoteDraftRequest(
